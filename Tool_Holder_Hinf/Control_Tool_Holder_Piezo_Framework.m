@@ -17,7 +17,7 @@ ktv = 1;
 
 % Mechanical System
 Kt = ktv*1200e6;
-[coefx ,coefy,coefz,CTM,Ktxyz,M3] = CutStiffCoef(data,Kt);
+[Ktxyz,M3] = CutStiffCoef(data);
 Kcx = Ktxyz(1); Kcy = Ktxyz(2); Kcz = Ktxyz(3);
 
 k_nom = 2e6; cth_nom = 2; mth_nom = 7;
@@ -51,7 +51,7 @@ D_K = [M3,zeros(1,nth) ];
 % y = Cctrl*Xsys + Dctrl*u,
 % u = Vin123, Xsys = [Xth, dXth, Vpz_out, Xpade]
 
-npade = 12;
+npade = 14;
 nsys = 2*nth + npz + npade;
 
 % B matrix
@@ -84,7 +84,7 @@ eiss = eig(double(Ass));
 disp(['Positive Eigen Values: ' ,num2str(sum(eiss>0))])
 
 
-
+G_unc = ss(Ass,Bctrl,Cctrl,Dctrl);
 %% Scaling my system
 
 % x_unscaled = Dx*x_scaled, u_unscl= Du*u_scl, y_unscl = Dy*y_scl
@@ -157,7 +157,7 @@ G_u = G_unc_s;  % uncertain plant in use choose: scaled or unscaled
 N_samples = 50; % Number of Samples
 Garray = usample(G_u,N_samples);
 Gnom = G_u.NominalValue;
-[usys, Info] = ucover(Garray, Gnom, 3);
+[usys, Info] = ucover(Garray, Gnom, 3,'Additive');
 
 % Input Multiplicative Error Uncertainty
 % G_petrubed = Gnom*(I + Delta*Wm), ||Delta||<=1, G_petrubed= Garray = usys
@@ -170,10 +170,10 @@ relerr_frd = (Garray-Gnom)*inv(Gnom);
 % Checking if Wm encircles the relative error
 figure;
 hold on
-sigma(relerr_frd(:,:,:),{1e-3, 1e6});
+sigma(relerr_frd(:,:,:),{1e-3, 1e6});pl
 legend('Relative Error');
 hold on
-sigma(Info.W1,'k',{1e-3, 1e6})
+sigma(Info.W1,'m',{1e-3, 1e6})
 legend('Relative Error','Wm: Uncertainty Wighted Filter');
 hold on;
 sigma(Gnom,'r')
@@ -189,12 +189,12 @@ Wp_scalar = (s/M_peak + omega_b)/(s + omega_b * A_error);
 Wp3 = ss(Wp_scalar * eye(3)); 
 
 % Control effort weight (Penalizing high-frequency control signals)
-Wu_scalar = ss(1e-1); 
+Wu_scalar = ss(1e-2); 
 Wu3 = ss(Wu_scalar * eye(3)); % 3x3 weight for u_x, u_y, u_z
 
 % Multiplicative Uncertainty
 
-Wm3 = ss(eye(3)*Info.W1);
+Wm3 = ss(eye(3)*Info.W1)*0.01;
 
 % Sum Blocks
 Se1 = sumblk('e1 = r1 - xth');
@@ -214,15 +214,10 @@ Wu3.OutputName = {'zu1', 'zu2', 'zu3'};
 Wm3.InputName = {'Vin1', 'Vin2', 'Vin3'};
 Wm3.OutputName = {'zm1', 'zm2', 'zm3'};
 
-Delta = ultidyn('Delta', [3 3], 'Bound', 1.0); % ||Delta||_inf <= 1
 
-
-Delta.InputName  = {'zm1', 'zm2', 'zm3'};
-Delta.OutputName = {'w_delta1', 'w_delta2', 'w_delta3'};
-
-Svd1 = sumblk('Vin1_d = Vin1 + d1 + w_delta1');
-Svd2 = sumblk('Vin2_d = Vin2 + d2 + w_delta2');
-Svd3 = sumblk('Vin3_d = Vin3 + d3 + w_delta3');
+Svd1 = sumblk('Vin1_d = Vin1 + d1');
+Svd2 = sumblk('Vin2_d = Vin2 + d2');
+Svd3 = sumblk('Vin3_d = Vin3 + d3');
 
 % Plant 
 G_u.InputName = {'Vin1_d','Vin2_d','Vin3_d'};
@@ -230,8 +225,8 @@ G_u.OutputName = {'xth','yth','zth'};
 
 % Generalized plant interconnection
 inputs = {'r1','r2','r3','d1','d2','d3','Vin1','Vin2','Vin3'};
-outputs = {'zp1','zp2','zp3','zu1','zu2','zu3','e1', 'e2', 'e3'};
-P_unc = connect(G_u,Wp3,Wu3,Wm3,Delta,Se1,Se2,Se3,Svd1,Svd2,Svd3,inputs,outputs);
+outputs = {'zp1','zp2','zp3','zu1','zu2','zu3','zm1','zm2','zm3','e1', 'e2', 'e3'};
+P_unc = connect(G_u,Wp3,Wu3,Wm3,Se1,Se2,Se3,Svd1,Svd2,Svd3,inputs,outputs);
 P_aug = augw(G_u,Wp3,Wu3,Wm3);
 
 % Hinf Controller for the Nominal Plant 
@@ -316,7 +311,7 @@ A_aug_c(1:nmech_pz,nmech_pz+1:end) = Bctrl_nom*Ck;
 A_aug_c(nmech_pz+1:end,1:nmech_pz) = -Bk*Cctrl_nom;
 A_aug_c(nmech_pz+1:end,nmech_pz+1:end) = Ak;
 
-
+Kt_nom = 1200e6;
 D_K0 = B_cut.NominalValue*D_K;
 unscaled_DK = Kt_nom*D_K0;
 D_K0_ = zeros(nsys+nctrl);
@@ -332,5 +327,5 @@ plot(n_rpm, a_lim,'r')
 ylabel('Cutting Depth [mm]'); xlabel('Rotation Speed [RPM]'); grid on;
 title('Tool Holder SLD')
 
-xlim([0 6e3]); ylim([0 40]);
+% xlim([0 6e3]); ylim([0 40]);
 
